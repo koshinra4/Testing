@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Smart Lighting Control</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Mobile application-controlled smart lighting system for household use (ESP32, relay, MQTT).">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;800&family=Public+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<style>
+:root{--bg:#eef2f6;--card:#fff;--ink:#14202b;--mute:#5a6b7b;--line:#d5dde6;--glow:#f5b72e;--glow-ink:#3b2a00;--ok:#0e7c7b;--bad:#b3261e;--room:#e3e9ef;
+ --h:'Bricolage Grotesque','Segoe UI',system-ui,sans-serif;--b:'Public Sans','Segoe UI',system-ui,sans-serif;
+ box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1620;--card:#18222e;--ink:#e8eef5;--mute:#93a3b4;--line:#2b3947;--room:#223040;--ok:#4cc9c7;--bad:#ff8a80}}
+:root[data-theme="dark"]{--bg:#0f1620;--card:#18222e;--ink:#e8eef5;--mute:#93a3b4;--line:#2b3947;--room:#223040;--ok:#4cc9c7;--bad:#ff8a80}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--b)}
+.wrap{max-width:960px;margin:0 auto;padding:20px 16px 40px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}
+h1{font:800 clamp(1.4rem,4vw,2rem)/1.1 var(--h);margin:0}
+h2{font:600 1.15rem/1.2 var(--h);margin:0 0 12px}
+.sub{color:var(--mute);font-size:.9rem;margin:4px 0 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+button{font:600 1rem var(--b);cursor:pointer;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:10px 16px;min-height:44px}
+button:focus-visible,input:focus-visible{outline:3px solid var(--ok);outline-offset:2px}
+.primary{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+input{width:100%;font:1rem var(--b);padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);margin:4px 0 14px}
+label{font-weight:600;font-size:.9rem}
+#login{max-width:420px;margin:8vh auto 0}
+.err{color:var(--bad);min-height:1.4em;font-size:.9rem;margin:0 0 8px}
+.hint{color:var(--mute);font-size:.85rem;margin-top:14px}
+nav{display:flex;gap:8px;margin-bottom:16px}
+nav button[aria-selected="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.grid{display:grid;gap:16px;grid-template-columns:1fr}
+@media (min-width:760px){.grid{grid-template-columns:1.2fr 1fr}}
+svg{width:100%;height:auto;display:block}
+.rm{fill:var(--room);stroke:var(--line);stroke-width:2;transition:fill .25s}
+.rm.on{fill:var(--glow)}
+.rl{font:600 11px var(--b);fill:var(--mute);pointer-events:none}
+.rl.on{fill:var(--glow-ink)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}
+.nm{font-weight:600}.st{font-size:.85rem;color:var(--mute)}
+.tog{min-width:92px}
+.tog[aria-pressed="true"]{background:var(--glow);color:var(--glow-ink);border-color:var(--glow)}
+.tog[disabled]{opacity:.6;cursor:wait}
+.status{display:flex;gap:8px;align-items:center;font-size:.85rem;color:var(--mute)}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--ok)}
+#log{font-size:.85rem;color:var(--mute);margin:0;padding:0;list-style:none;max-height:140px;overflow-y:auto}
+#log li{padding:3px 0}
+.hide{display:none!important}
+dl{margin:0}dt{font-weight:600;margin-top:12px}dd{margin:2px 0 0;color:var(--mute)}
+@media (prefers-reduced-motion:reduce){.rm{transition:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+ <div>
+  <h1>Smart Lighting Control</h1>
+  <p class="sub">Switch your home lights from your phone.</p>
+ </div>
+ <button id="out" class="hide">Log out</button>
+</header>
+
+<section id="login" class="card">
+ <h2>Log in</h2>
+ <label for="u">Username</label>
+ <input id="u" autocomplete="username" autocapitalize="none">
+ <label for="p">Password</label>
+ <input id="p" type="password" autocomplete="current-password">
+ <p id="err" class="err" role="alert"></p>
+ <button id="go" class="primary" style="width:100%">Log in</button>
+ <p class="hint">Demo mode: use <b>admin</b> / <b>lights123</b>. Only authorized household members can control the lights.</p>
+</section>
+
+<main id="app" class="hide">
+ <nav role="tablist">
+  <button role="tab" aria-selected="true" data-t="ctl">Lights</button>
+  <button role="tab" aria-selected="false" data-t="abt">About</button>
+ </nav>
+
+ <div id="ctl" class="grid">
+  <div class="card">
+   <h2>Floor plan</h2>
+   <svg viewBox="0 0 300 200" role="img" aria-label="Floor plan showing which lights are on">
+    <rect class="rm" id="r-kitchen" x="6" y="6" width="84" height="84"/><text class="rl" id="t-kitchen" x="48" y="52" text-anchor="middle">Kitchen</text>
+    <rect class="rm" id="r-living" x="90" y="6" width="120" height="84"/><text class="rl" id="t-living" x="150" y="52" text-anchor="middle">Living Room</text>
+    <rect class="rm" id="r-outdoor" x="210" y="6" width="84" height="84"/><text class="rl" id="t-outdoor" x="252" y="52" text-anchor="middle">Outdoor</text>
+    <rect class="rm" id="r-bedroom" x="6" y="90" width="140" height="104"/><text class="rl" id="t-bedroom" x="76" y="146" text-anchor="middle">Bedroom</text>
+    <rect class="rm" id="r-cr" x="146" y="90" width="64" height="104"/><text class="rl" id="t-cr" x="178" y="146" text-anchor="middle">CR</text>
+    <text class="rl" x="252" y="146" text-anchor="middle">Dining area</text>
+    <text class="rl" x="252" y="160" text-anchor="middle">(no light)</text>
+   </svg>
+  </div>
+  <div class="card">
+   <h2>Controls</h2>
+   <div id="rows"></div>
+   <div class="status" style="margin-top:12px"><span class="dot" id="dot"></span><span id="conn">Demo mode (simulated ESP32)</span></div>
+   <h2 style="margin-top:16px">Response times</h2>
+   <ul id="log"><li>No commands sent yet.</li></ul>
+  </div>
+ </div>
+
+ <div id="abt" class="card hide">
+  <h2>About the project</h2>
+  <p>Development of a Mobile Application-Controlled Smart Lighting System for Automated Light Bulb Switching for Household Use. BSIT Capstone 1, Access Computer and Technical College.</p>
+  <dl>
+   <dt>How it works</dt>
+   <dd>The app sends an ON/OFF command through an MQTT broker to an ESP32. The ESP32 switches the matching channel of a 5-channel relay and reports the new state back, so the buttons always match the real light.</dd>
+   <dt>Who it helps</dt>
+   <dd>Elderly members, persons with disabilities, and anyone who can’t easily reach a wall switch, plus households that want to turn off forgotten lights.</dd>
+   <dt>Scope</dt>
+   <dd>Manual on/off control of five lights with a username and password login. No scheduling or automation.</dd>
+   <dt>Researchers</dt>
+   <dd>Nolasco, Jovanie H. · Batulay, Prince Arjan A. · Cano, Mark Kevin A. · Malabad, Justin Kier P. · Masing, Rommel Jr S. · Lopez, Cyrene O. · Subingsubing, Dustin T.</dd>
+   <dt>Adviser</dt>
+   <dd>Mr. Christopher Jay Apalin, MIT</dd>
+  </dl>
+ </div>
+</main>
+</div>
+
+<script>
+// ---- CONFIG: fill these in for live ESP32 control ----
+const CONFIG = {
+  MQTT_URL: '',            // e.g. 'wss://YOUR-BROKER:8884/mqtt' (leave empty for demo mode)
+  MQTT_USER: '', MQTT_PASS: '',
+  TOPIC: 'capstone/lights', // publishes to TOPIC/<id>/set, listens on TOPIC/<id>/state ("ON"/"OFF")
+  LOGIN_API: ''            // e.g. '/api/login' (POST {username,password} -> 200 if valid); empty = demo login
+};
+const LIGHTS = [['kitchen','Kitchen'],['living','Living Room'],['bedroom','Bedroom'],['cr','CR'],['outdoor','Outdoor']];
+const state = {}, sent = {};
+let client = null;
+const $ = id => document.getElementById(id);
+
+// build controls
+LIGHTS.forEach(([id,name]) => {
+  state[id] = false;
+  const r = document.createElement('div'); r.className = 'row';
+  r.innerHTML = '<div><div class="nm">'+name+'</div><div class="st" id="s-'+id+'">Off</div></div>'+
+    '<button class="tog" id="b-'+id+'" aria-pressed="false" aria-label="'+name+' light">Turn on</button>';
+  $('rows').appendChild(r);
+  $('b-'+id).onclick = () => send(id);
+});
+
+function render(id){
+  const on = state[id];
+  $('r-'+id).classList.toggle('on', on);
+  $('t-'+id).classList.toggle('on', on);
+  $('s-'+id).textContent = on ? 'On' : 'Off';
+  const b = $('b-'+id);
+  b.setAttribute('aria-pressed', on);
+  b.textContent = on ? 'Turn off' : 'Turn on';
+  b.disabled = false;
+}
+function addLog(id, ms){
+  const ul = $('log'); if (ul.firstChild && ul.firstChild.textContent.startsWith('No')) ul.innerHTML = '';
+  const li = document.createElement('li');
+  li.textContent = LIGHTS.find(l => l[0]===id)[1] + ' → ' + (state[id] ? 'On' : 'Off') + ' in ' + ms + ' ms';
+  ul.prepend(li);
+}
+function confirmState(id, on){
+  state[id] = on; render(id);
+  if (sent[id]) { addLog(id, Math.round(performance.now() - sent[id])); sent[id] = 0; }
+}
+function send(id){
+  const target = !state[id];
+  $('b-'+id).disabled = true;
+  sent[id] = performance.now();
+  if (client && client.connected) {
+    client.publish(CONFIG.TOPIC+'/'+id+'/set', target ? 'ON' : 'OFF');
+  } else {
+    setTimeout(() => confirmState(id, target), 150 + Math.random()*300); // simulated ESP32 feedback
+  }
+}
+function connect(){
+  if (!CONFIG.MQTT_URL || typeof mqtt === 'undefined') return;
+  $('conn').textContent = 'Connecting…';
+  client = mqtt.connect(CONFIG.MQTT_URL, {username: CONFIG.MQTT_USER || undefined, password: CONFIG.MQTT_PASS || undefined, reconnectPeriod: 3000});
+  client.on('connect', () => { $('conn').textContent = 'Connected to broker'; $('dot').style.background = 'var(--ok)'; client.subscribe(CONFIG.TOPIC+'/+/state'); });
+  client.on('close', () => { $('conn').textContent = 'Disconnected. Reconnecting…'; $('dot').style.background = 'var(--bad)'; });
+  client.on('message', (topic, msg) => {
+    const id = topic.split('/').slice(-2)[0];
+    if (id in state) confirmState(id, msg.toString().trim().toUpperCase() === 'ON');
+  });
+}
+
+// login
+async function login(){
+  const u = $('u').value.trim(), p = $('p').value;
+  $('err').textContent = '';
+  if (!u || !p) { $('err').textContent = 'Enter your username and password.'; return; }
+  let ok = false;
+  try {
+    if (CONFIG.LOGIN_API) {
+      const r = await fetch(CONFIG.LOGIN_API, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({username:u, password:p})});
+      ok = r.ok;
+    } else ok = (u === 'admin' && p === 'lights123');
+  } catch (e) { $('err').textContent = 'Can’t reach the server. Check your connection.'; return; }
+  if (!ok) { $('err').textContent = 'Wrong username or password.'; return; }
+  $('login').classList.add('hide'); $('app').classList.remove('hide'); $('out').classList.remove('hide');
+  $('p').value = ''; connect();
+}
+$('go').onclick = login;
+$('p').onkeydown = e => { if (e.key === 'Enter') login(); };
+$('out').onclick = () => { if (client) client.end(); client = null; $('app').classList.add('hide'); $('out').classList.add('hide'); $('login').classList.remove('hide'); };
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach(x => x.setAttribute('aria-selected', x === b));
+  $('ctl').classList.toggle('hide', b.dataset.t !== 'ctl'); $('abt').classList.toggle('hide', b.dataset.t !== 'abt');
+});
+</script>
+</body>
+</html>
